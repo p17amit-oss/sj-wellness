@@ -8,7 +8,7 @@
  *   feedbackContext   – checks a feedback link code, returns only the child's and parent's first names
  *   submitFeedback    – saves feedback against the child the code belongs to, then closes the code
  *
- * Coach actions: getAll, markSeen, saveNote, setStarted, prepareFeedbackLink, markLinkSent, setCalledBack, setContacted
+ * Coach actions: getAll, markSeen, saveNote, setStarted, setCoachInfo, prepareFeedbackLink, markLinkSent, setCalledBack, setContacted
  * Who may call them depends on AUTH_MODE:
  *   open   (default) anyone. For testing with made-up families only.
  *   key    requests must carry COACH_KEY (the coach opens /coach/?key=<COACH_KEY> once). No login screen.
@@ -26,7 +26,7 @@
  */
 
 var TABLES = {
-  Children: ['id', 'createdAt', 'updatedAt', 'matchKey', 'childName', 'parentName', 'mobile', 'seen', 'notes', 'data', 'startedOn'],
+  Children: ['id', 'createdAt', 'updatedAt', 'matchKey', 'childName', 'parentName', 'mobile', 'seen', 'notes', 'data', 'startedOn', 'coach'],
   Feedback: ['id', 'childId', 'token', 'submittedAt', 'rating', 'continueOn', 'referenceOk', 'seen', 'calledBack', 'data'],
   Links: ['token', 'childId', 'createdAt', 'sentAt', 'remindedAt', 'status', 'usedAt'],
   Referrals: ['id', 'childId', 'feedbackId', 'createdAt', 'name', 'mobile', 'contacted']
@@ -93,7 +93,9 @@ var PUBLIC_ACTIONS_ = {
       if (ex) {
         var merged = parseJson_(ex.data);
         Object.keys(d).forEach(function (k) { merged[k] = d[k]; });
-        update_('Children', ex._row, { updatedAt: t, childName: childName, parentName: clip_(d.p1Name, 120), mobile: clip_(d.p1Mobile, 20), seen: false, data: JSON.stringify(merged) });
+        var patch = { updatedAt: t, childName: childName, parentName: clip_(d.p1Name, 120), mobile: clip_(d.p1Mobile, 20), seen: false, data: JSON.stringify(merged) };
+        var back = restored_(ex); if (back !== null) patch.coach = back;
+        update_('Children', ex._row, patch);
         childId = ex.id;
       } else {
         childId = newId_(12);
@@ -136,6 +138,7 @@ var PUBLIC_ACTIONS_ = {
       var child = findChild_(link.childId);
       if (!child) throw userError_('LINK', 'This link is not valid. Please ask Coach Sonal for a new one.');
       childName = child.childName; parentName = child.parentName;
+      var back = restored_(child); if (back !== null) update_('Children', child._row, { coach: back });
       var t = now_(), fid = newId_(12);
       append_('Feedback', { id: fid, childId: link.childId, token: token, submittedAt: t, rating: d.rating,
         continueOn: clip_(d.continueOn, 60), referenceOk: clip_(d.referenceOk, 60), seen: false, calledBack: false, data: JSON.stringify(d) });
@@ -159,7 +162,7 @@ var PUBLIC_ACTIONS_ = {
 var COACH_ACTIONS_ = {
   getAll: function () {
     function rows(name) { return readAll_(name).map(function (r) { delete r._row; return r; }); }
-    var children = rows('Children').map(function (r) { r.data = parseJson_(r.data); delete r.matchKey; return r; });
+    var children = rows('Children').map(function (r) { r.data = parseJson_(r.data); r.coach = parseJson_(r.coach); delete r.matchKey; return r; });
     var feedback = rows('Feedback').map(function (r) { r.data = parseJson_(r.data); return r; });
     var links = rows('Links').map(function (r) { r.expired = isExpired_(r); return r; });
     return { children: children, feedback: feedback, links: links, referrals: rows('Referrals'), serverTime: now_() };
@@ -186,6 +189,34 @@ var COACH_ACTIONS_ = {
       update_('Children', c._row, { startedOn: date });
     });
     return { done: true };
+  },
+
+  /**
+   * Coach-only details kept on a child, e.g. { archived: true, archivedAt: '…' } when she deletes a card.
+   * Plain words as keys, simple values only; null removes a key. New flags need no server update.
+   */
+  setCoachInfo: function (req) {
+    var id = String(req.childId || ''), patch = req.patch;
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw userError_('INVALID', 'Nothing to save.');
+    var keys = Object.keys(patch);
+    if (!keys.length || keys.length > 10) throw userError_('INVALID', 'Nothing to save.');
+    keys.forEach(function (k) {
+      var v = patch[k];
+      if (!/^[a-z][A-Za-z0-9]{0,23}$/.test(k)) throw userError_('INVALID', 'Unknown detail: ' + clip_(k, 30));
+      if (!(v === null || typeof v === 'boolean' || (typeof v === 'number' && isFinite(v)) || (typeof v === 'string' && v.length <= 200))) throw userError_('INVALID', 'That value cannot be saved.');
+    });
+    var out;
+    withLock_(function () {
+      var c = findChild_(id);
+      if (!c) throw userError_('NOT_FOUND', 'Child not found.');
+      var info = parseJson_(c.coach);
+      keys.forEach(function (k) { if (patch[k] === null) delete info[k]; else info[k] = patch[k]; });
+      var text = JSON.stringify(info);
+      if (text.length > 4000) throw userError_('INVALID', 'Too much to save.');
+      update_('Children', c._row, { coach: text === '{}' ? '' : text });
+      out = info;
+    });
+    return { coach: out };
   },
 
   saveNote: function (req) {
@@ -342,6 +373,14 @@ function cell_(v) {
   if (v == null) return '';
   v = String(v);
   return v ? "'" + v : '';
+}
+// When a family sends a new form, a child the coach had deleted comes back to her list.
+function restored_(child) {
+  var info = parseJson_(child.coach);
+  if (!info.archived) return null;
+  delete info.archived; delete info.archivedAt;
+  var text = JSON.stringify(info);
+  return text === '{}' ? '' : text;
 }
 function findChild_(id) { return id ? readAll_('Children').filter(function (r) { return r.id === id; })[0] : null; }
 function findLink_(token) { return readAll_('Links').filter(function (l) { return l.token === token; })[0]; }

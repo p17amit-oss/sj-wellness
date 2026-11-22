@@ -11,8 +11,9 @@ const MODE = CFG.AUTH === 'google' || CFG.AUTH === 'key' ? CFG.AUTH : 'open';
 const KEY_STORE = 'sjw_coach_key';
 let COACH_KEY = '';
 let FB = null, USER = null, DATA = null, LOADED_AT = 0, FROM_CACHE = false, LOADING = false, STARTED = false;
-const C = { screen: 'children', view: 'list', q: '', stage: 'all', fu: 'continue', cond: 'all', openKey: null, listY: 0 };
-let KIDS = [], REFS = [], VOICES = [];
+const PAGE = 10; // cards shown at a time on the Children screen
+const C = { screen: 'children', view: 'list', from: 'list', q: '', stage: 'all', fu: 'continue', cond: 'all', openKey: null, listY: 0, limit: PAGE };
+let ALL = [], KIDS = [], GONE = [], REFS = [], VOICES = [];
 let installEvt = null;
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/coach/sw.js', { scope: '/coach/' }).catch(() => {});
@@ -154,7 +155,7 @@ function avatar(c, lg) {
 }
 function buildCoach() {
   const d = DATA || { children: [], feedback: [], links: [], referrals: [] };
-  KIDS = (d.children || []).map((ch) => {
+  ALL = (d.children || []).map((ch) => {
     const p = ch.data || {};
     const c = { key: ch.id, row: ch, p, joined: ch.createdAt, updated: ch.updatedAt };
     c.fbs = (d.feedback || []).filter((f) => f.childId === ch.id).sort(byTime('submittedAt'));
@@ -179,8 +180,13 @@ function buildCoach() {
     c.unhappy = !!(c.fb && c.fb.rating === 'Not happy');
     c.needsCall = (c.wantsMore || c.unhappy) && !c.calledBack;
     c.stage = c.pending ? 'asked' : c.fb ? 'done' : c.swimSince ? 'swim' : 'new';
+    const info = ch.coach && typeof ch.coach === 'object' ? ch.coach : {};
+    c.archived = info.archived === true;
+    c.archivedAt = info.archivedAt || '';
     return c;
   });
+  KIDS = ALL.filter((c) => !c.archived);
+  GONE = ALL.filter((c) => c.archived).sort((a, b) => (a.archivedAt < b.archivedAt ? 1 : -1));
   const kidById = {}; KIDS.forEach((c) => { kidById[c.key] = c; });
   REFS = (d.referrals || []).filter((r) => kidById[r.childId]).map((r) => ({ id: r.id, name: niceName(r.name), mobile: r.mobile, date: r.createdAt, kid: kidById[r.childId], done: r.contacted === true }))
     .sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -194,7 +200,8 @@ function counts() {
 function render() {
   ROOT.textContent = '';
   let screen = null;
-  if (C.view === 'detail') { const c = KIDS.find((x) => x.key === C.openKey); if (c) screen = detail(c); else C.view = 'list'; }
+  if (C.view === 'detail') { const c = ALL.find((x) => x.key === C.openKey); if (c) screen = detail(c); else C.view = 'list'; }
+  if (!screen && C.view === 'deleted') screen = deletedScreen();
   if (!screen) screen = C.screen === 'follow' ? followScreen() : childrenScreen();
   ROOT.appendChild(screen);
   ROOT.appendChild(nav());
@@ -203,12 +210,12 @@ function render() {
   if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
 function rerender() { if (!DATA) return; const y = window.scrollY; render(); window.scrollTo(0, y); }
-function go(screen) { C.screen = screen; C.view = 'list'; C.openKey = null; C.q = ''; render(); window.scrollTo(0, 0); }
+function go(screen) { C.screen = screen; C.view = 'list'; C.from = 'list'; C.openKey = null; C.q = ''; C.limit = PAGE; render(); window.scrollTo(0, 0); }
 function nav() {
   const k = counts();
   const items = [['children', 'users', 'Children', k.unread], ['follow', 'phone', 'Follow-ups', k.toCall + k.newRefs]];
   return h('nav', { class: 'nav', 'aria-label': 'Main' }, h('div', { class: 'nav-in' }, items.map(([id, ic, label, n]) =>
-    h('button', { type: 'button', class: 'nav-b', 'aria-current': C.screen === id && C.view === 'list' ? 'page' : null, onclick: () => go(id) },
+    h('button', { type: 'button', class: 'nav-b', 'aria-current': C.screen === id && C.view !== 'detail' ? 'page' : null, onclick: () => go(id) },
       icon(ic), h('span', { text: label }), n ? h('span', { class: 'badge', text: String(n) }) : null))));
 }
 function greeting() { const hr = new Date().getHours(); return hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening'; }
@@ -252,12 +259,12 @@ function childrenScreen() {
   add(s, installCard());
   const list = h('div');
   const q = h('input', { type: 'search', id: 'c_search', placeholder: 'Search child or parent', 'aria-label': 'Search child or parent' });
-  q.value = C.q; q.addEventListener('input', () => { C.q = q.value; fillKids(list); });
+  q.value = C.q; q.addEventListener('input', () => { C.q = q.value; C.limit = PAGE; fillKids(list); });
   s.appendChild(h('div', { class: 'search' }, icon('search'), q));
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' });
   [{ k: 'all', label: 'All' }].concat(STAGES).forEach((st) => {
     const n = st.k === 'all' ? KIDS.length : KIDS.filter((c) => c.stage === st.k).length;
-    chips.appendChild(h('button', { type: 'button', class: 'chip st-' + st.k, 'aria-pressed': C.stage === st.k ? 'true' : 'false', onclick: () => { C.stage = st.k; rerender(); } },
+    chips.appendChild(h('button', { type: 'button', class: 'chip st-' + st.k, 'aria-pressed': C.stage === st.k ? 'true' : 'false', onclick: () => { C.stage = st.k; C.limit = PAGE; rerender(); } },
       st.k !== 'all' && h('span', { class: 'dot' }), st.label, h('span', { class: 'n', text: String(n) })));
   });
   s.appendChild(chips);
@@ -268,22 +275,126 @@ function childrenScreen() {
 }
 function fillKids(list) {
   list.textContent = '';
-  if (!KIDS.length) { list.appendChild(empty('No children yet', 'Tap “Send form” to share the onboarding form on WhatsApp.')); return; }
+  if (!KIDS.length) {
+    list.appendChild(empty('No children yet', 'Tap “Send form” to share the onboarding form on WhatsApp.'));
+    add(list, listFoot(0));
+    return;
+  }
   const q = C.q.trim().toLowerCase(), qd = digits(q);
   const items = KIDS.filter((c) => !q || [c.name, c.parent, niceName(c.p.p2Name), niceName(c.p.nickname)].join(' ').toLowerCase().includes(q) || (qd.length >= 3 && phone10(c.p.p1Mobile).includes(qd)));
-  let any = false;
+  let total = 0, shown = 0;
   STAGES.forEach((st) => {
     if (C.stage !== 'all' && C.stage !== st.k) return;
     const group = items.filter((c) => c.stage === st.k);
-    if (!group.length) return;
-    any = true;
+    total += group.length;
+    const room = C.limit - shown;
+    if (!group.length || room <= 0) return;
     group.sort((a, b) => (b.unseen - a.unseen) || (st.k === 'asked' ? (a.req < b.req ? -1 : 1) : st.k === 'swim' ? a.name.localeCompare(b.name) : (latest(a) < latest(b) ? 1 : -1)));
+    const part = group.slice(0, room);
+    shown += part.length;
     list.appendChild(h('section', { class: 'group st-' + st.k },
       h('div', { class: 'group-h' }, h('span', { class: 'dot' }), h('h2', { text: st.label }), h('span', { class: 'n', text: String(group.length) })),
       h('p', { class: 'group-hint', text: st.hint }),
-      h('div', { class: 'cards' }, group.map(kidCard))));
+      h('div', { class: 'cards' }, part.map((c) => swipeable(kidCard(c), c)))));
   });
-  if (!any) list.appendChild(empty(q ? 'No match' : 'No one here right now', q ? 'Check the spelling, or try the parent’s name.' : 'Children move here as their course goes on.'));
+  if (!total) list.appendChild(empty(q ? 'No match' : 'No one here right now', q ? 'Check the spelling, or try the parent’s name.' : 'Children move here as their course goes on.'));
+  add(list, listFoot(total - shown));
+}
+function listFoot(left) {
+  const foot = h('div', { class: 'list-foot' });
+  if (left > 0) foot.appendChild(h('button', { type: 'button', class: 'btn btn-soft block', onclick: () => { C.limit += PAGE; rerender(); } },
+    'Show ' + Math.min(PAGE, left) + ' more'));
+  if (GONE.length) foot.appendChild(h('button', { type: 'button', class: 'btn btn-plain block', onclick: () => { C.view = 'deleted'; C.listY = window.scrollY; render(); window.scrollTo(0, 0); } },
+    icon('trash'), 'Show deleted forms', h('span', { class: 'count', text: String(GONE.length) })));
+  if (KIDS.length && !(store && store.getItem('sjw_swiped'))) foot.appendChild(h('p', { class: 'tip', text: 'Tip: swipe a card to the left to delete it.' }));
+  return foot.childNodes.length ? foot : null;
+}
+
+/* ---------------- swipe left to delete (like iPhone Messages) ---------------- */
+const ACT_W = 92;
+let OPEN_SWIPE = null;
+document.addEventListener('pointerdown', (e) => { if (OPEN_SWIPE && !OPEN_SWIPE.wrap.contains(e.target)) OPEN_SWIPE.close(); }, true);
+function swipeable(card, c) {
+  const act = h('button', { type: 'button', class: 'swipe-act', tabindex: '-1', 'aria-hidden': 'true', onclick: () => remove() },
+    h('span', { class: 'swipe-in' }, icon('trash'), h('span', { text: 'Delete' })));
+  const wrap = h('div', { class: 'swipe' }, act, card);
+  const me = { wrap, close };
+  let pid = null, x0 = 0, y0 = 0, base = 0, x = 0, decided = false, horiz = false, moved = false, isOpen = false;
+  function set(v) { x = v; card.style.transform = v ? 'translateX(' + v + 'px)' : ''; act.style.width = Math.max(ACT_W, -v) + 'px'; }
+  function open() { set(-ACT_W); isOpen = true; act.tabIndex = 0; act.removeAttribute('aria-hidden'); if (OPEN_SWIPE && OPEN_SWIPE !== me) OPEN_SWIPE.close(); OPEN_SWIPE = me; }
+  function close() { set(0); isOpen = false; act.tabIndex = -1; act.setAttribute('aria-hidden', 'true'); if (OPEN_SWIPE === me) OPEN_SWIPE = null; }
+  function remove() {
+    try { store && store.setItem('sjw_swiped', '1'); } catch (e) {}
+    if (OPEN_SWIPE === me) OPEN_SWIPE = null;
+    set(-wrap.offsetWidth);
+    wrap.style.height = wrap.offsetHeight + 'px';
+    void wrap.offsetHeight;
+    wrap.classList.add('gone');
+    setTimeout(() => setArchived(c, true), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260);
+  }
+  card.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pid = e.pointerId; x0 = e.clientX; y0 = e.clientY; base = x; decided = false; horiz = false; moved = false;
+  });
+  card.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pid) return;
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!decided) {
+      if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+      decided = true; horiz = Math.abs(mx) > Math.abs(my) * 1.2;
+      if (!horiz) return;
+      try { card.setPointerCapture(pid); } catch (err) {}
+      wrap.classList.add('dragging');
+      if (OPEN_SWIPE && OPEN_SWIPE !== me) OPEN_SWIPE.close();
+    }
+    if (!horiz) return;
+    moved = true;
+    set(Math.min(0, base + mx));
+    wrap.classList.toggle('full', x < -wrap.offsetWidth * 0.55);
+  });
+  function end(e) {
+    if (e.pointerId !== pid) return;
+    pid = null;
+    if (!horiz) return;
+    wrap.classList.remove('dragging', 'full');
+    if (e.type === 'pointerup' && x < -wrap.offsetWidth * 0.55) remove();
+    else if (x < -ACT_W / 2) open(); else close();
+  }
+  card.addEventListener('pointerup', end);
+  card.addEventListener('pointercancel', end);
+  // A drag is not a tap, and a tap on an open card just closes it.
+  card.addEventListener('click', (e) => {
+    if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; return; }
+    if (isOpen) { e.preventDefault(); e.stopPropagation(); close(); }
+  }, true);
+  return wrap;
+}
+function setArchived(c, value) {
+  const before = Object.assign({}, c.row.coach && typeof c.row.coach === 'object' ? c.row.coach : {});
+  const after = Object.assign({}, before);
+  if (value) { after.archived = true; after.archivedAt = new Date().toISOString(); } else { delete after.archived; delete after.archivedAt; }
+  c.row.coach = after;
+  if (!value && C.view === 'deleted' && GONE.length === 1) C.view = 'list';
+  if (value && C.view === 'detail' && C.openKey === c.key) { C.view = C.from || 'list'; C.openKey = null; }
+  buildCoach(); rerender(); saveCache();
+  toast(value ? c.first + '’s form moved to deleted forms.' : c.first + ' is back in your list.', () => setArchived(c, !value));
+  call('setCoachInfo', { childId: c.key, patch: value ? { archived: true, archivedAt: after.archivedAt } : { archived: null, archivedAt: null } })
+    .then(saveCache, (e) => { c.row.coach = before; buildCoach(); rerender(); saveCache(); toast(e.message); });
+}
+
+/* ---------------- deleted forms ---------------- */
+function deletedScreen() {
+  const s = h('div', { class: 'screen' });
+  s.appendChild(h('button', { type: 'button', class: 'back', onclick: () => { C.view = 'list'; render(); window.scrollTo(0, C.listY || 0); } }, icon('left'), 'Back'));
+  s.appendChild(h('header', { class: 'top' }, h('div', null, h('h1', { class: 'title', text: 'Deleted forms' }),
+    h('p', { class: 'sub', text: 'Kept safely. Restore a child to bring them back.' }))));
+  if (!GONE.length) { s.appendChild(empty('Nothing deleted', 'Swipe a card to the left to delete it.')); return s; }
+  s.appendChild(h('div', { class: 'list' }, GONE.map((c) => h('div', { class: 'row' },
+    h('button', { type: 'button', class: 'row-open', onclick: () => openKid(c.key) }, avatar(c),
+      h('span', { class: 'row-main' }, h('span', { class: 'row-title', text: c.name }),
+        h('span', { class: 'row-sub', text: ageLine(c) + (c.archivedAt ? ' · deleted ' + relDate(c.archivedAt) : '') }))),
+    h('button', { type: 'button', class: 'btn btn-soft sm', onclick: () => setArchived(c, false) }, icon('refresh'), 'Restore')))));
+  return s;
 }
 function latest(c) { return c.fb ? c.fb.submittedAt : (c.updated || c.joined); }
 function ageLine(c) {
@@ -419,12 +530,13 @@ function markSeen(c) {
 
 /* ---------------- child page ---------------- */
 function openKid(key) {
-  C.listY = window.scrollY; C.view = 'detail'; C.openKey = key;
-  const c = KIDS.find((x) => x.key === key);
+  if (C.view !== 'detail') { C.from = C.view; C.listY = window.scrollY; }
+  C.view = 'detail'; C.openKey = key;
+  const c = ALL.find((x) => x.key === key);
   render(); window.scrollTo(0, 0);
   if (c && c.unseen) { markSeen(c); buildCoach(); const n = ROOT.querySelector('.nav'); if (n) n.replaceWith(nav()); }
 }
-function closeKid() { C.view = 'list'; C.openKey = null; render(); window.scrollTo(0, C.listY || 0); }
+function closeKid() { C.view = C.from === 'deleted' && GONE.length ? 'deleted' : 'list'; C.openKey = null; render(); window.scrollTo(0, C.listY || 0); }
 function kv(rows) {
   const shown = rows.filter((r) => r && !isBlank(r[1]));
   if (!shown.length) return null;
@@ -447,6 +559,8 @@ function detail(c) {
   s.appendChild(h('div', { class: 'hero' }, avatar(c, true), h('div', null,
     h('h1', { text: c.name }), h('p', { text: [p.nickname ? '“' + p.nickname + '”' : '', bits].filter(Boolean).join(' · ') }),
     h('span', { class: 'tags' }, h('span', { class: 'tag stage st-' + c.stage, text: stage.label })))));
+  if (c.archived) s.appendChild(h('div', { class: 'card gone-note' }, h('span', { text: 'This form is in deleted forms.' }),
+    h('button', { type: 'button', class: 'btn btn-soft sm', onclick: () => setArchived(c, false) }, icon('refresh'), 'Restore')));
 
   s.appendChild(h('div', { class: 'quick' },
     h('a', { class: 'btn btn-primary', href: telHref(p.p1Mobile) }, icon('phone'), 'Call ' + firstName(c.parent)),
@@ -496,6 +610,7 @@ function detail(c) {
     } }, 'Save note'), saved))));
 
   s.appendChild(moreDetails(c));
+  if (!c.archived) s.appendChild(h('button', { type: 'button', class: 'del-btn', onclick: () => setArchived(c, true) }, icon('trash'), 'Delete this form'));
   return s;
 }
 function moreDetails(c) {

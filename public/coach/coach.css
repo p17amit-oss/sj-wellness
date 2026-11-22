@@ -234,3 +234,26 @@ h1, h2, h3 { text-wrap: balance; }
 .fs-row .date-in { flex: 1; min-width: 0; }
 .fs-row + div { border-top: 1px solid var(--hair); }
 .toast { width: max-content; }
+
+/* ---------- swipe left to delete ---------- */
+.swipe { position: relative; border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; isolation: isolate; }
+.swipe > .card { position: relative; z-index: 1; box-shadow: none; touch-action: pan-y; transition: transform .28s cubic-bezier(.2, .8, .2, 1); will-change: transform; }
+.swipe.dragging > .card { transition: none; }
+.swipe-act { position: absolute; top: 1px; right: 1px; bottom: 1px; width: 92px; display: flex; align-items: center; justify-content: flex-start; padding: 0; border: 0; border-radius: 0 var(--radius) var(--radius) 0; background: #D8483B; color: #fff; font: inherit; font-weight: 600; font-size: .86rem; transition: width .28s cubic-bezier(.2, .8, .2, 1), background .15s; }
+.swipe.dragging .swipe-act { transition: background .15s; }
+.swipe.full .swipe-act { background: #C23A2E; }
+.swipe-in { width: 92px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.swipe-in .ic { width: 22px; height: 22px; }
+.swipe.gone { height: 0 !important; opacity: 0; margin-bottom: -10px; transition: height .26s ease, opacity .2s ease, margin .26s ease; }
+
+/* ---------- list foot: show more, deleted forms ---------- */
+.list-foot { display: grid; gap: 10px; margin-top: 22px; }
+.list-foot .btn-plain { color: var(--muted); font-weight: 600; }
+.list-foot .count { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: var(--hair); color: var(--muted); font-size: .78rem; line-height: 22px; }
+.tip { margin: 2px 0 0; text-align: center; color: var(--faint); font-size: .84rem; }
+.row-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: inherit; }
+.row-open .row-main { display: grid; }
+.gone-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 12px 14px 12px 16px; background: var(--warn-soft); color: var(--ink-2); font-size: .92rem; box-shadow: none; }
+.del-btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin: 18px 0 4px; height: 44px; border: 0; border-radius: 13px; background: none; color: var(--crit); font: inherit; font-weight: 600; font-size: .92rem; }
+.screen > .list { margin-top: 18px; }
+.swipe > .card { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }

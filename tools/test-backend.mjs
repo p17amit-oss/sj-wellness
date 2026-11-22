@@ -108,6 +108,20 @@ const openRow = links.find((row) => row[iT] !== token && row[iT] !== 'token');
 openRow[iC] = new Date(Date.now() - 61 * 864e5).toISOString();
 r = emu.post({ action: 'feedbackContext', token: openRow[iT] }); assert.equal(r.data.status, 'expired'); ok('links expire after 60 days');
 
+// deleting (archiving) a child card, and bringing it back
+r = emu.post({ action: 'setCoachInfo', childId: kabir.id, patch: { archived: true, archivedAt: '2026-11-22T10:00:00.000Z' }, idToken: 'good' }); assert.equal(r.ok, true);
+r = emu.post({ action: 'getAll', idToken: 'good' });
+assert.equal(r.data.children.find((c) => c.id === kabir.id).coach.archived, true); ok('coach can delete a card (kept as archived)');
+r = emu.post({ action: 'setCoachInfo', childId: kabir.id, patch: { archived: true } }); assert.equal(r.error, 'AUTH'); ok('parents cannot delete cards');
+r = emu.post({ action: 'setCoachInfo', childId: kabir.id, patch: { 'bad key': 1 }, idToken: 'good' }); assert.equal(r.error, 'INVALID');
+r = emu.post({ action: 'setCoachInfo', childId: kabir.id, patch: { note: { nested: true } }, idToken: 'good' }); assert.equal(r.error, 'INVALID'); ok('only simple coach details are accepted');
+r = emu.post({ action: 'setCoachInfo', childId: kabir.id, patch: { archived: null, archivedAt: null }, idToken: 'good' }); assert.equal(r.ok, true);
+r = emu.post({ action: 'getAll', idToken: 'good' });
+assert.deepEqual(r.data.children.find((c) => c.id === kabir.id).coach, {}); ok('restore brings the card back');
+emu.post({ action: 'setCoachInfo', childId: kabir.id, patch: { archived: true, pin: 'x' }, idToken: 'good' });
+emu.post({ action: 'submitOnboarding', data: onboarding({ school: 'New school' }) });
+r = emu.post({ action: 'getAll', idToken: 'good' });
+assert.deepEqual(r.data.children.find((c) => c.id === kabir.id).coach, { pin: 'x' }); ok('a new form from the family brings a deleted card back');
 r = emu.post('not json'); assert.equal(r.error, 'BAD_REQUEST'); ok('garbage input is refused cleanly');
 r = emu.post({ action: 'dropTables' }); assert.equal(r.error, 'BAD_REQUEST'); ok('unknown actions are refused');
 // access modes
