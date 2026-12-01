@@ -73,6 +73,21 @@ assert.equal(r.data.referrals.length, 1); assert.equal(r.data.referrals[0].name,
 r = emu.post({ action: 'submitFeedback', token, data: { rating: 'Happy' } }); assert.equal(r.error, 'USED'); ok('a used link cannot be submitted twice');
 r = emu.post({ action: 'feedbackContext', token }); assert.equal(r.data.status, 'used'); ok('a used link says thank you');
 
+// step 3: optional details added to the same feedback
+r = emu.post({ action: 'addFeedbackDetails', token: 'f'.repeat(32), data: { nowCan: 'x' } }); assert.equal(r.error, 'LINK'); ok('details need a real, used link');
+r = emu.post({ action: 'addFeedbackDetails', token, data: { rating: 'Not happy', nowCan: 'Floats alone', referenceOk: 'No, thank you',
+  refs: [{ name: 'Sneha Again', mobile: '90000 11111' }, { name: 'Farah Shaikh', mobile: '90000 22222' }], refsAgreed: true } });
+assert.equal(r.ok, true);
+r = emu.post({ action: 'getAll', idToken: 'good' });
+const fb2 = r.data.feedback.find((f) => f.token === token);
+assert.equal(r.data.feedback.filter((f) => f.token === token).length, 1); ok('details update the same feedback, no second record');
+assert.deepEqual([fb2.rating, fb2.referenceOk, fb2.data.nowCan, fb2.data.story], ['Not happy', 'No, thank you', 'Floats alone', 'He loves it.']); ok('details merge with earlier answers');
+assert.equal(fb2.seen, false); ok('new details show as unread for the coach');
+assert.deepEqual(r.data.referrals.map((x) => x.name).sort(), ['Farah Shaikh', 'Sneha Patil']); ok('a referral number is never added twice');
+r = emu.post({ action: 'addFeedbackDetails', token, data: { rating: 'Amazing' } }); assert.equal(r.ok, true);
+r = emu.post({ action: 'getAll', idToken: 'good' });
+assert.equal(r.data.feedback.find((f) => f.token === token).rating, 'Not happy'); ok('an invalid rating in details is ignored');
+
 // a new round gets a new link
 r = emu.post({ action: 'prepareFeedbackLink', childId: kabir.id, idToken: 'good' });
 assert.notEqual(r.data.token, token); ok('asking after feedback creates a fresh link');

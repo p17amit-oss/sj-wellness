@@ -313,3 +313,12 @@ a.mini,a.act{text-decoration:none}
 .dob select:focus{outline:none;border-color:var(--pool);box-shadow:0 0 0 3px rgba(14,59,74,.14)}
 .has-err .dob select{border-color:var(--alert)}
 .helper.warn{color:var(--alert)}
+/* feedback: review first */
+.stepnote{margin:28px 0 0;font-size:.85rem;font-weight:700;letter-spacing:.02em;color:var(--mist)}
+.pf > .stepnote + .step-title{margin-top:6px}
+.howto{margin:22px 0 0;padding:0 0 0 22px;display:grid;gap:8px;color:var(--ink);font-size:1rem;line-height:1.45}
+.howto li::marker{color:var(--pool);font-weight:700}
+.fnote{display:flex;gap:10px;align-items:flex-start;margin:-6px 0 18px;padding:12px 14px;border-radius:12px;background:#EEF6F3;color:var(--ink);font-size:.95rem;line-height:1.45}
+.fnote .ic{flex:none;margin-top:2px;color:var(--pool)}
+.center-page .askreview{text-align:left;margin-top:28px}
+.stepnote + .welcome-title{margin-top:8px}

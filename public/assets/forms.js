@@ -2,16 +2,21 @@
 /* ================= form engine (shared by both forms) ================= */
 function FormApp(def, root) {
   var F = { step: -1, data: def.fresh(), errors: {}, sending: false, done: false, restored: false, fromReview: false, ctx: null, submitError: '' };
-  var api = { F: F, render: render, fmt: fmt, childFirst: childFirst, startOver: startOver, open: open };
+  var api = { F: F, render: render, fmt: fmt, childFirst: childFirst, startOver: startOver, open: open, goStep: goStep };
 
-  if (def.draftKey && store) {
+  if (typeof def.draftKey === 'string' && store) {
     try {
       var s = JSON.parse(store.getItem(def.draftKey) || 'null');
       if (s && s.data && (s.data.childName || s.data.p1Name)) { F.step = Math.min(s.step, def.flow.length - 1); F.data = s.data; F.restored = true; }
     } catch (e) {}
   }
-  function saveDraft() { if (def.draftKey && store) try { store.setItem(def.draftKey, JSON.stringify({ step: F.step, data: F.data })); } catch (e) {} }
-  function clearDraft() { if (def.draftKey && store) try { store.removeItem(def.draftKey); } catch (e) {} }
+  function draftKey() { return typeof def.draftKey === 'function' ? (F.ctx ? def.draftKey(F.ctx) : '') : def.draftKey; }
+  function saveDraft() {
+    var k = draftKey();
+    if (k && store) try { store.setItem(k, JSON.stringify({ step: F.step, data: F.data, extra: F.extra || null })); } catch (e) {}
+    if (def.onChange) def.onChange(api);
+  }
+  function clearDraft() { var k = draftKey(); if (k && store) try { store.removeItem(k); } catch (e) {} }
   function childFirst() { return def.childFirst(F); }
   function fmt(s) {
     if (!s) return s;
@@ -31,7 +36,7 @@ function FormApp(def, root) {
     if (F.step < 0) { pf.appendChild(def.welcome(api)); root.appendChild(foot()); return; }
 
     var key = def.flow[F.step], st = def.steps[key];
-    pf.appendChild(rope());
+    pf.appendChild(def.stepNote ? h('p', { class: 'stepnote', text: def.stepNote(F.step) }) : rope());
     pf.appendChild(h('h1', { class: 'step-title', text: fmt(st.title) }));
     if (st.lead) pf.appendChild(h('p', { class: 'step-lead', text: fmt(st.lead) }));
     if (F.restored) pf.appendChild(h('p', { class: 'draft' }, 'We kept what you filled in earlier. ', h('button', { type: 'button', class: 'linkbtn', onclick: startOver }, 'Start again')));
@@ -64,6 +69,7 @@ function FormApp(def, root) {
   function fid(k) { return def.id + '_' + k; }
 
   function renderField(f) {
+    if (f.note) return h('p', { class: 'fnote', role: 'status' }, icon(f.icon || 'phone'), h('span', { text: fmt(f.note) }));
     if (f.sub) {
       var frag = h('div');
       frag.appendChild(h('h2', { class: 'sub' }, fmt(f.sub)));
@@ -303,7 +309,18 @@ function FormApp(def, root) {
     clearDraft(); dobParts = {}; F.step = -1; F.data = def.fresh(); F.errors = {}; F.done = false; F.restored = false; F.fromReview = false;
     render(); window.scrollTo(0, 0);
   }
-  function open(ctx) { F.ctx = ctx; startOver(); }
+  function open(ctx) {
+    F.ctx = ctx;
+    var k = draftKey(), s = null;
+    if (k && store) try { s = JSON.parse(store.getItem(k) || 'null'); } catch (e) {}
+    if (s && s.data && def.canResume && def.canResume(s, ctx)) {
+      F.step = Math.min(s.step, def.flow.length - 1); F.data = s.data; F.extra = s.extra || null;
+      F.done = false; F.errors = {}; F.restored = false; F.fromReview = false;
+      render(); window.scrollTo(0, 0); return;
+    }
+    startOver();
+  }
+  function goStep(i) { F.step = i; F.errors = {}; F.restored = false; saveDraft(); render(); window.scrollTo(0, 0); }
   api.keepAndRestart = function (keys) {
     var keep = def.fresh();
     keys.forEach(function (k) { if (F.data[k] != null) keep[k] = F.data[k]; });
@@ -313,7 +330,8 @@ function FormApp(def, root) {
 
   function foot() {
     var inner = h('div', { class: 'pf-foot-in' });
-    if (F.step < 0) inner.appendChild(h('button', { type: 'button', class: 'btn btn-main', onclick: next }, def.startLabel));
+    if (F.step < 0 && def.startLink) inner.appendChild(def.startLink(api));
+    else if (F.step < 0) inner.appendChild(h('button', { type: 'button', class: 'btn btn-main', onclick: next }, def.startLabel));
     else {
       var last = F.step === def.flow.length - 1;
       inner.appendChild(h('button', { type: 'button', class: 'btn btn-quiet', onclick: back }, icon('left'), 'Back'));
@@ -367,7 +385,7 @@ function FormApp(def, root) {
     F.sending = true; F.submitError = ''; rerender();
     var data = JSON.parse(JSON.stringify(F.data));
     if (data.refs) data.refs = data.refs.filter(function (r) { return !isBlank(r.name) || !isBlank(r.mobile); });
-    Promise.resolve().then(function () { return def.onSubmit(data, F.ctx); }).then(function () {
+    Promise.resolve().then(function () { return def.onSubmit(data, F.ctx, api); }).then(function () {
       F.sending = false; F.done = true; clearDraft(); render(); window.scrollTo(0, 0);
     }, function (err) {
       F.sending = false;
@@ -480,28 +498,35 @@ var ONBOARD = {
 
 /* ================= form 2: feedback (after the last session, personal link) ================= */
 function hasWords(d) { return !isBlank(d.story) || !isBlank(d.nowCan); }
+/* ================= form 2: feedback (after the last session) =================
+   Step 1: Google review (the button opens Google and moves this page on).
+   Step 2: two key answers, saved the moment both are answered.
+   Step 3: optional details, added to the same feedback. */
+var RATINGS = ['Very happy', 'Happy', 'It was okay', 'Not happy'];
 var FEEDBACK = {
-  id: 'fb', draftKey: null,
-  brandSub: 'Swimming for special kids with Coach Sonal',
+  id: 'fb',
+  draftKey: function (ctx) { return 'sjw_fb_' + ctx.token; },
+  canResume: function (s, ctx) { return s.step >= 0 && (ctx.status === 'open' || (s.extra && s.extra.saved)); },
+  brandSub: 'Swimming with Coach Sonal',
   fresh: function () { return { refs: [{ name: '', mobile: '' }] }; },
   childFirst: function (F) { return F.ctx ? F.ctx.first : ''; },
-  flow: ['went', 'next'],
-  startLabel: 'Start', submitLabel: 'Send feedback',
+  flow: ['quick', 'more'],
+  stepNote: function (i) { return i === 0 ? 'Step 2 of 2' : 'Optional'; },
+  submitLabel: 'Send',
   steps: {
-    went: { name: 'How it went', title: 'How did swimming go for {name}?', lead: 'Your honest view helps Coach Sonal improve.', fields: [
-      { k: 'rating', label: 'Overall, how happy are you with {name}’s sessions?', type: 'radio', req: true, cols: 2, options: ['Very happy', 'Happy', 'It was okay', 'Not happy'] },
-      { k: 'changes', label: 'What changes have you noticed in {name}?', hint: 'Choose all that apply', type: 'check', cols: 2, exclusive: 'Too early to tell',
-        options: ['Calmer', 'Better focus', 'Sleeps better', 'Eats better', 'More confident', 'More social', 'Stronger body', 'Follows instructions', 'More words or speech', 'Too early to tell'] },
-      { k: 'nowCan', label: 'What can {name} do now that they could not do before?', type: 'textarea', rows: 2, ph: 'For example: walks into the pool alone, floats with a noodle' },
-      { k: 'story', label: 'In your own words, how has swimming helped {name}?', type: 'textarea', rows: 4 },
-      { k: 'better', label: 'What could Coach Sonal do better?', hint: 'Only Coach Sonal will see this.', type: 'textarea' }
+    quick: { name: 'Two quick questions', title: 'How did swimming go for {name}?', lead: 'Two taps. Your answers are saved straight away.', fields: [
+      { k: 'rating', label: 'Overall, how happy are you with {name}’s sessions?', type: 'radio', req: true, cols: 2, options: RATINGS },
+      { note: 'Thank you for telling us. Coach Sonal will call you to understand what could have been better.', showIf: function (d) { return d.rating === 'Not happy'; } },
+      { k: 'continueOn', label: 'Would you like {name} to keep swimming with Coach Sonal?', type: 'radio', req: true, options: ['Yes, please contact me', 'Maybe later', 'No, not for now'] },
+      { note: 'Saved. You can close this page now, or tap Continue to add a little more.', icon: 'check', showIf: function (d) { return !!(d.rating && d.continueOn); } }
     ]},
-    next: { name: 'Before you go', title: 'Before you go', lead: 'A few quick questions. All are optional.', fields: [
-      { k: 'continueOn', label: 'Would you like {name} to keep swimming with Coach Sonal?', type: 'radio', options: ['Yes, please contact me', 'Maybe later', 'No, not for now'] },
-      { k: 'shareWords', label: 'May Coach Sonal share what you wrote with other parents?', hint: '{name}’s name is never shared.', type: 'radio',
-        options: ['Yes, with my first name', 'Yes, without my name', 'No, keep it private'], showIf: hasWords },
-      { k: 'referenceOk', label: 'May Coach Sonal give your number to new parents who want to talk to someone?', hint: 'Only to families whose children are like yours.', type: 'radio', cols: 2, options: ['Yes, share my number', 'No, thank you'] },
-      { sub: 'Know a family who might benefit?', hint: 'Add a family only if they have agreed to a call from Coach Sonal.' },
+    more: { name: 'One more minute', title: 'One more minute?', lead: 'Everything here is optional.', fields: [
+      { k: 'changes', label: 'What changes have you noticed in {name}?', hint: 'Choose all that apply', type: 'check', cols: 2, exclusive: 'Too early to tell',
+        options: ['More confident', 'Calmer', 'Stronger body', 'Better stamina', 'Better focus', 'Follows instructions', 'Sleeps better', 'More social', 'Too early to tell'] },
+      { k: 'nowCan', label: 'What can {name} do now that they could not do before?', type: 'textarea', rows: 2, ph: 'For example: floats alone, swims one length of freestyle' },
+      { k: 'better', label: 'What could Coach Sonal do better?', type: 'textarea' },
+      { k: 'referenceOk', label: 'May Coach Sonal give your number to new parents who want to talk to someone?', type: 'radio', cols: 2, options: ['Yes, share my number', 'No, thank you'] },
+      { sub: 'Know a family who might like to join?', hint: 'Add a family only if they have agreed to a call from Coach Sonal.' },
       { k: 'refs', type: 'repeater' },
       { k: 'refsAgreed', type: 'agree', text: 'These families have agreed that Coach Sonal may call them.',
         showIf: function (d) { return (d.refs || []).some(function (r) { return !isBlank(r.name) || !isBlank(r.mobile); }); } }
@@ -510,12 +535,42 @@ var FEEDBACK = {
   welcome: function (api) {
     var c = api.F.ctx || {};
     return h('div', null,
-      h('h1', { class: 'welcome-title', text: api.fmt('Your feedback on {name}’s swimming') }),
-      h('p', { class: 'welcome-lead', text: api.fmt('Namaste ' + (c.parentFirst || '') + '. {name} has finished this round of sessions with Coach Sonal. Your thoughts help her plan what comes next.') }),
-      h('ul', { class: 'facts' },
-        h('li', null, icon('clock'), 'Takes about 2 minutes'),
-        h('li', null, icon('lock'), 'You choose what can be shared')),
-      null);
+      h('p', { class: 'stepnote', text: 'Step 1 of 2' }),
+      h('h1', { class: 'welcome-title', text: api.fmt('Share {name}’s swimming journey on Google') }),
+      h('p', { class: 'welcome-lead', text: 'Namaste' + (c.parentFirst ? ' ' + c.parentFirst : '') + '. Your review helps other families find Coach Sonal. Please write in your own words.' }),
+      h('ol', { class: 'howto' },
+        h('li', null, 'Tap the button below. Google opens.'),
+        h('li', null, 'Choose the stars and write a few lines, then tap Post.'),
+        h('li', null, 'Come back to this page for step 2.')));
+  },
+  startLink: function (app) {
+    return h('a', { class: 'btn btn-main', href: (window.SJ_CONFIG || {}).REVIEW_URL || (window.SJ_CONFIG || {}).MAPS_URL, target: '_blank', rel: 'noopener',
+      onclick: function () {
+        var F = app.F;
+        F.data.reviewTappedAt = new Date().toISOString();
+        try { store && store.setItem('sjw_fb_' + F.ctx.token, JSON.stringify({ step: 0, data: F.data, extra: F.extra || null })); } catch (e) {}
+        // Let the browser open Google first, then show step 2 here, ready for when the parent comes back.
+        setTimeout(function () { app.goStep(0); }, 300);
+      } }, icon('star'), 'Post a Google review');
+  },
+  // Saves the two key answers as soon as both are given, and again if they change.
+  onChange: function (app) {
+    var F = app.F, d = F.data;
+    if (F.step !== 0 || !d.rating || !d.continueOn || RATINGS.indexOf(d.rating) < 0) return;
+    var key = d.rating + '|' + d.continueOn;
+    F.extra = F.extra || {};
+    if (F.extra.sentKey === key || F.extra.sending) return;
+    F.extra.sending = true;
+    var payload = { rating: d.rating, continueOn: d.continueOn, reviewTappedAt: d.reviewTappedAt || '' };
+    var call = F.extra.saved ? api('addFeedbackDetails', { token: F.ctx.token, data: payload }) : api('submitFeedback', { token: F.ctx.token, data: payload });
+    call.then(function () {
+      F.extra.sending = false; F.extra.saved = true; F.extra.sentKey = key;
+      try { store && store.setItem('sjw_fb_' + F.ctx.token, JSON.stringify({ step: F.step, data: F.data, extra: F.extra })); } catch (e) {}
+      if (d.rating + '|' + d.continueOn !== key) FEEDBACK.onChange(app);
+    }, function (err) {
+      F.extra.sending = false;
+      if (err && err.code === 'USED') { F.extra.saved = true; FEEDBACK.onChange(app); }
+    });
   },
   thanks: function (api) {
     var c = api.F.ctx || {}, d = api.F.data;
@@ -523,11 +578,23 @@ var FEEDBACK = {
       h('div', { class: 'done-mark' }, icon('check')),
       h('h1', { class: 'step-title', text: 'Thank you, ' + (c.parentFirst || 'for your feedback') }),
       h('p', { class: 'step-lead', text: 'Your feedback has reached Coach Sonal.' + (d.rating === 'Not happy' ? ' She will call you to understand what could have been better.' : /^Yes/.test(d.continueOn || '') ? ' She will contact you about ' + c.first + '’s next sessions.' : '') }),
-      h('section', { class: 'askreview' },
-        h('h2', { text: 'One more way to help' }),
-        h('p', { text: 'A Google review helps other parents find Coach Sonal. Please write about your experience in your own words.' }),
-        h('a', { class: 'btn btn-soft block', href: (window.SJ_CONFIG || {}).REVIEW_URL || (window.SJ_CONFIG || {}).MAPS_URL, target: '_blank', rel: 'noopener' }, icon('star'), 'Write a Google review')),
-      null);
+      reviewAgain());
   },
-  onSubmit: function (data, ctx) { return api('submitFeedback', { token: ctx.token, data: data }); }
+  // Step 2 → 3 uses Continue; the final Send adds the optional details. If the key answers were not saved yet, they go too.
+  onSubmit: function (data, ctx, app) {
+    var F = app.F;
+    var extra = {};
+    ['changes', 'nowCan', 'better', 'referenceOk', 'refs', 'refsAgreed', 'rating', 'continueOn', 'reviewTappedAt'].forEach(function (k) { if (data[k] != null) extra[k] = data[k]; });
+    function details() {
+      return api('addFeedbackDetails', { token: ctx.token, data: extra }).catch(function (e) { if (e && e.code === 'BAD_REQUEST' && F.extra && F.extra.saved) return; throw e; });
+    }
+    if (F.extra && F.extra.saved) return details();
+    return api('submitFeedback', { token: ctx.token, data: extra }).catch(function (e) { if (e && e.code === 'USED') return details(); throw e; });
+  }
 };
+function reviewAgain() {
+  return h('section', { class: 'askreview' },
+    h('h2', { text: 'Not posted your Google review yet?' }),
+    h('p', { text: 'It takes a minute and helps other families find Coach Sonal.' }),
+    h('a', { class: 'btn btn-soft block', href: (window.SJ_CONFIG || {}).REVIEW_URL || (window.SJ_CONFIG || {}).MAPS_URL, target: '_blank', rel: 'noopener' }, icon('star'), 'Post a Google review'));
+}

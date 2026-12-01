@@ -7,6 +7,7 @@
  *   submitOnboarding  – saves the onboarding form, creates or updates the child
  *   feedbackContext   – checks a feedback link code, returns only the child's and parent's first names
  *   submitFeedback    – saves feedback against the child the code belongs to, then closes the code
+ *   addFeedbackDetails – adds the optional answers to that same feedback (same code, within EDIT_DAYS)
  *
  * Coach actions: getAll, markSeen, saveNote, setStarted, setCoachInfo, prepareFeedbackLink, markLinkSent, setCalledBack, setContacted
  * Who may call them depends on AUTH_MODE:
@@ -32,6 +33,7 @@ var TABLES = {
   Referrals: ['id', 'childId', 'feedbackId', 'createdAt', 'name', 'mobile', 'contacted']
 };
 var LINK_DAYS = 60;          // feedback links stop working after this many days
+var EDIT_DAYS = 7;           // a parent can add details to their feedback for this many days
 var MAX_PAYLOAD = 20000;     // characters of JSON per form
 var MAX_PUBLIC_PER_MIN = 30; // simple flood protection for public submissions
 
@@ -128,7 +130,7 @@ var PUBLIC_ACTIONS_ = {
     var token = cleanToken_(req.token);
     if (!token) throw userError_('LINK', 'This link is not valid. Please ask Coach Sonal for a new one.');
     var d = cleanPayload_(req.data);
-    if (['Very happy', 'Happy', 'It was okay', 'Not happy'].indexOf(d.rating) < 0) throw userError_('INVALID', 'Please choose how happy you are.');
+    if (RATINGS_.indexOf(d.rating) < 0) throw userError_('INVALID', 'Please choose how happy you are.');
     var childName = '', parentName = '';
     withLock_(function () {
       var link = findLink_(token);
@@ -143,19 +145,52 @@ var PUBLIC_ACTIONS_ = {
       append_('Feedback', { id: fid, childId: link.childId, token: token, submittedAt: t, rating: d.rating,
         continueOn: clip_(d.continueOn, 60), referenceOk: clip_(d.referenceOk, 60), seen: false, calledBack: false, data: JSON.stringify(d) });
       update_('Links', link._row, { status: 'used', usedAt: t });
-      if (d.refsAgreed === true && Array.isArray(d.refs)) {
-        d.refs.slice(0, 3).forEach(function (r) {
-          if (!r || !String(r.name || '').trim() || !validPhone_(r.mobile)) return;
-          append_('Referrals', { id: newId_(10), childId: link.childId, feedbackId: fid, createdAt: t, name: clip_(r.name, 120), mobile: clip_(r.mobile, 20), contacted: false });
-        });
-      }
+      addReferrals_(d, link.childId, fid, t);
     });
     notify_('New feedback: ' + childName,
       parentName + ' has shared feedback about ' + childName + ' (' + d.rating + ').' +
       (/^Yes/.test(d.continueOn || '') ? '\nThey would like to continue. Please call them.' : ''));
     return { saved: true };
+  },
+
+  addFeedbackDetails: function (req) {
+    floodGuard_();
+    var token = cleanToken_(req.token);
+    if (!token) throw userError_('LINK', 'This link is not valid. Please ask Coach Sonal for a new one.');
+    var d = cleanPayload_(req.data);
+    withLock_(function () {
+      var link = findLink_(token);
+      if (!link || link.status !== 'used') throw userError_('LINK', 'This link is not valid. Please ask Coach Sonal for a new one.');
+      var f = readAll_('Feedback').filter(function (r) { return r.token === token; })[0];
+      if (!f) throw userError_('LINK', 'This link is not valid. Please ask Coach Sonal for a new one.');
+      var at = Date.parse(f.submittedAt);
+      if (!isNaN(at) && Date.now() - at > EDIT_DAYS * 864e5) throw userError_('LINK', 'This feedback can no longer be changed. Thank you!');
+      if (d.rating != null && RATINGS_.indexOf(d.rating) < 0) delete d.rating;
+      var merged = parseJson_(f.data);
+      Object.keys(d).forEach(function (k) { merged[k] = d[k]; });
+      var text = JSON.stringify(merged);
+      if (text.length > MAX_PAYLOAD) throw userError_('INVALID', 'The form is too long. Please shorten the longest answers.');
+      var patch = { data: text, seen: false };
+      if (d.rating) patch.rating = d.rating;
+      if (d.continueOn != null) patch.continueOn = clip_(d.continueOn, 60);
+      if (d.referenceOk != null) patch.referenceOk = clip_(d.referenceOk, 60);
+      update_('Feedback', f._row, patch);
+      addReferrals_(d, f.childId, f.id, now_());
+    });
+    return { saved: true };
   }
 };
+var RATINGS_ = ['Very happy', 'Happy', 'It was okay', 'Not happy'];
+// Up to three referred families per feedback; the same number is never added twice.
+function addReferrals_(d, childId, feedbackId, t) {
+  if (d.refsAgreed !== true || !Array.isArray(d.refs)) return;
+  var have = readAll_('Referrals').filter(function (r) { return r.feedbackId === feedbackId; }).map(function (r) { return phone10_(r.mobile); });
+  d.refs.slice(0, 3).forEach(function (r) {
+    if (have.length >= 3 || !r || !String(r.name || '').trim() || !validPhone_(r.mobile) || have.indexOf(phone10_(r.mobile)) >= 0) return;
+    append_('Referrals', { id: newId_(10), childId: childId, feedbackId: feedbackId, createdAt: t, name: clip_(r.name, 120), mobile: clip_(r.mobile, 20), contacted: false });
+    have.push(phone10_(r.mobile));
+  });
+}
 
 /* ============================== coach actions ============================== */
 
