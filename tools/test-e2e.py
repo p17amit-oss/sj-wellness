@@ -72,6 +72,16 @@ with sync_playwright() as p:
     newp.value.close(); pg.wait_for_timeout(800)
     pg.click("text=Back"); pg.wait_for_timeout(300)
     check(pg.locator(".group.st-asked .kid:has-text('Aditya Verma')").count() == 1, "child moves to Feedback asked")
+    pg.click(".kid:has-text('Aditya Verma') button:has-text('Mark received')"); pg.wait_for_timeout(300)
+    check(pg.locator(".group.st-done .kid:has-text('Aditya Verma')").count() == 1, "coach can mark feedback as received herself")
+    check(pg.locator(".kid:has-text('Aditya Verma') .tag:has-text('Marked received')").count() == 1, "a marked card says so")
+    shot(pg, "04b_marked_received.png")
+    pg.wait_for_timeout(1200); pg.reload(); pg.wait_for_selector(".kid", timeout=8000)
+    check(pg.locator(".group.st-done .kid:has-text('Aditya Verma')").count() == 1, "the mark is saved on the server")
+    pg.click(".kid:has-text('Aditya Verma') .kid-open"); pg.wait_for_timeout(300)
+    pg.click("text=Move back to Feedback asked"); pg.wait_for_timeout(300)
+    check(pg.locator(".hero .tag.st-asked").count() == 1, "the mark can be undone from the child page")
+    pg.click(".back"); pg.wait_for_timeout(300)
 
     # 4. parent opens the personal link
     pp = ctx.new_page(); pp.on("pageerror", lambda e: errors.append(str(e)))

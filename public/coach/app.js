@@ -179,8 +179,12 @@ function buildCoach() {
     c.calledBack = !!(c.fb && c.fb.calledBack === true);
     c.unhappy = !!(c.fb && c.fb.rating === 'Not happy');
     c.needsCall = (c.wantsMore || c.unhappy) && !c.calledBack;
-    c.stage = c.pending ? 'asked' : c.fb ? 'done' : c.swimSince ? 'swim' : 'new';
     const info = ch.coach && typeof ch.coach === 'object' ? ch.coach : {};
+    // The coach can move a child to "Feedback received" herself, e.g. when the parent posted a Google review but never came back.
+    // A later reminder on the same link moves the child back to "Feedback asked".
+    c.marked = !!(c.pending && info.fbMarkedAt && String(info.fbMarkedAt) >= String(c.reminded || c.req));
+    c.markedAt = c.marked ? String(info.fbMarkedAt) : '';
+    c.stage = c.pending && !c.marked ? 'asked' : c.fb || c.marked ? 'done' : c.swimSince ? 'swim' : 'new';
     c.archived = info.archived === true;
     c.archivedAt = info.archivedAt || '';
     return c;
@@ -369,17 +373,25 @@ function swipeable(card, c) {
   }, true);
   return wrap;
 }
-function setArchived(c, value) {
+function saveCoachInfo(c, patch, message, undo) {
   const before = Object.assign({}, c.row.coach && typeof c.row.coach === 'object' ? c.row.coach : {});
   const after = Object.assign({}, before);
-  if (value) { after.archived = true; after.archivedAt = new Date().toISOString(); } else { delete after.archived; delete after.archivedAt; }
+  Object.keys(patch).forEach((k) => { if (patch[k] === null) delete after[k]; else after[k] = patch[k]; });
   c.row.coach = after;
+  buildCoach(); rerender(); saveCache();
+  toast(message, undo);
+  call('setCoachInfo', { childId: c.key, patch })
+    .then(saveCache, (e) => { c.row.coach = before; buildCoach(); rerender(); saveCache(); toast(e.message); });
+}
+function setArchived(c, value) {
   if (!value && C.view === 'deleted' && GONE.length === 1) C.view = 'list';
   if (value && C.view === 'detail' && C.openKey === c.key) { C.view = C.from || 'list'; C.openKey = null; }
-  buildCoach(); rerender(); saveCache();
-  toast(value ? c.first + '’s form moved to deleted forms.' : c.first + ' is back in your list.', () => setArchived(c, !value));
-  call('setCoachInfo', { childId: c.key, patch: value ? { archived: true, archivedAt: after.archivedAt } : { archived: null, archivedAt: null } })
-    .then(saveCache, (e) => { c.row.coach = before; buildCoach(); rerender(); saveCache(); toast(e.message); });
+  saveCoachInfo(c, value ? { archived: true, archivedAt: new Date().toISOString() } : { archived: null, archivedAt: null },
+    value ? c.first + '’s form moved to deleted forms.' : c.first + ' is back in your list.', () => setArchived(c, !value));
+}
+function setReceived(c, value) {
+  saveCoachInfo(c, { fbMarkedAt: value ? new Date().toISOString() : null },
+    value ? c.first + ' moved to Feedback received.' : c.first + ' moved back to Feedback asked.', () => setReceived(c, !value));
 }
 
 /* ---------------- deleted forms ---------------- */
@@ -396,7 +408,7 @@ function deletedScreen() {
     h('button', { type: 'button', class: 'btn btn-soft sm', onclick: () => setArchived(c, false) }, icon('refresh'), 'Restore')))));
   return s;
 }
-function latest(c) { return c.fb ? c.fb.submittedAt : (c.updated || c.joined); }
+function latest(c) { return c.marked ? c.markedAt : c.fb ? c.fb.submittedAt : (c.updated || c.joined); }
 function ageLine(c) {
   const bits = [];
   if (c.age != null) bits.push(c.age + ' yrs');
@@ -419,7 +431,9 @@ function kidCard(c) {
       h('span', { class: 'kid-top' }, h('span', { class: 'kid-name', text: c.name }), c.newOb ? h('span', { class: 'new-dot', text: 'New form' }) : c.newFb ? h('span', { class: 'new-dot', text: 'New feedback' }) : null),
       h('span', { class: 'kid-meta', text: ageLine(c) }),
       (c.stage === 'new' || c.stage === 'swim') ? careLine(c) : null,
-      c.stage === 'done' ? h('span', { class: 'tags' }, h('span', { class: 'tag ' + rateCls, text: fb.rating || 'Feedback' }), c.wantsMore && h('span', { class: 'tag ok', text: 'Wants to continue' })) : null),
+      c.stage === 'asked' ? h('span', { class: 'kid-meta', text: 'Asked ' + relDate(c.req) + (c.reminded ? ' · reminded ' + relDate(c.reminded) : '') }) : null,
+      c.stage === 'done' && c.marked ? h('span', { class: 'tags' }, h('span', { class: 'tag', text: 'Marked received ' + relDate(c.markedAt) })) : null,
+      c.stage === 'done' && !c.marked ? h('span', { class: 'tags' }, h('span', { class: 'tag ' + rateCls, text: fb.rating || 'Feedback' }), c.wantsMore && h('span', { class: 'tag ok', text: 'Wants to continue' })) : null),
     h('span', { class: 'chev' }, icon('right')));
   let foot = h('div', { class: 'kid-foot' });
   if (c.stage === 'new') {
@@ -430,9 +444,9 @@ function kidCard(c) {
     foot.appendChild(h('span', { class: 'note', text: 'Since ' + monthYear(c.swimSince) }));
     foot.appendChild(h('button', { type: 'button', class: 'main', onclick: () => openFeedbackSheet(c, false) }, icon('send'), 'Ask for feedback'));
   } else if (c.stage === 'asked') {
-    foot.appendChild(h('span', { class: 'note', text: 'Asked ' + relDate(c.req) + (c.reminded ? ' · reminded ' + relDate(c.reminded) : '') }));
-    foot.appendChild(h('button', { type: 'button', class: 'main fit', onclick: () => openFeedbackSheet(c, true) }, 'Remind'));
-  } else if (c.needsCall) {
+    foot.appendChild(h('button', { type: 'button', class: 'main', onclick: () => openFeedbackSheet(c, true) }, icon('chat'), 'Remind'));
+    foot.appendChild(h('button', { type: 'button', class: 'main alt', onclick: () => setReceived(c, true) }, icon('check'), 'Mark received'));
+  } else if (c.needsCall && !c.marked) {
     foot.appendChild(h('a', { class: 'main' + (c.unhappy ? ' crit' : ''), href: telHref(c.p.p1Mobile) }, icon('phone'), c.unhappy ? 'Call to listen' : 'Call back'));
     foot.appendChild(h('button', { type: 'button', class: 'text-btn', onclick: () => setCalled(c) }, 'Mark done'));
   } else foot = null;
@@ -567,8 +581,13 @@ function detail(c) {
     h('a', { class: 'btn btn-soft', href: waHref(waNumber(c)), target: '_blank', rel: 'noopener' }, icon('chat'), 'WhatsApp')));
   add(s, c.stage === 'new' ? h('button', { type: 'button', class: 'btn btn-plain block next', onclick: () => setStarted(c, todayISO()) }, icon('check'), 'First session done? Mark as started')
     : c.stage === 'swim' ? h('button', { type: 'button', class: 'btn btn-plain block next', onclick: () => openFeedbackSheet(c, false) }, icon('send'), 'Course over? Ask for feedback')
-    : c.stage === 'asked' ? h('button', { type: 'button', class: 'btn btn-plain block next', onclick: () => openFeedbackSheet(c, true) }, icon('chat'), 'Send a reminder')
+    : c.stage === 'asked' ? h('div', { class: 'next-pair' },
+      h('button', { type: 'button', class: 'btn btn-plain', onclick: () => openFeedbackSheet(c, true) }, icon('chat'), 'Send a reminder'),
+      h('button', { type: 'button', class: 'btn btn-plain', onclick: () => setReceived(c, true) }, icon('check'), 'Mark received'))
     : null);
+  if (c.marked) s.appendChild(section('Feedback', h('p', { class: 'sub', style: 'margin:0 0 12px', text: 'You marked this as received ' + relDate(c.markedAt) + '. No written feedback. The parent can still use the same link.' }),
+    { icon: 'heart', foot: h('div', { class: 'section-foot' }, h('span', { class: 'foot-l', text: 'Asked ' + relDate(c.req) }),
+      h('button', { type: 'button', class: 'text-btn', onclick: () => setReceived(c, false) }, 'Move back to Feedback asked')) }));
 
   if (c.fb) {
     const d = c.fb.data || {};
@@ -652,6 +671,7 @@ function moreDetails(c) {
     .concat(c.started ? [{ at: c.started, t: 'First session' }] : [])
     .concat((DATA.links || []).filter((l) => l.childId === c.key && l.sentAt).map((l) => ({ at: l.sentAt, t: 'Feedback asked' })))
     .concat(c.fbs.map((f) => ({ at: f.submittedAt, t: 'Feedback received' })))
+    .concat(c.marked ? [{ at: c.markedAt, t: 'Marked feedback received' }] : [])
     .sort((a, b) => (a.at < b.at ? 1 : -1));
   part('History', h('ul', { class: 'history' }, hist.map((x) => h('li', null, h('span', { text: x.t }), h('span', { text: fmtDate(x.at) })))));
 
