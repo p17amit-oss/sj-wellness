@@ -135,7 +135,7 @@ with sync_playwright() as p:
     pg.reload(); pg.wait_for_selector(".kid", timeout=8000)
     pg.click(".nav-b:has-text('Follow-ups')"); pg.click(".seg button:has-text('Referrals')")
     check(pg.locator(".list .row:has-text('Meena Joshi')").count() == 0, "contacted status is saved on the server")
-    pg.click(".nav-b:has-text('Children')"); pg.click(".kid:has-text('Aditya Verma') .kid-open"); pg.wait_for_timeout(300)
+    pg.click(".nav-b:has-text('Students')"); pg.click(".kid:has-text('Aditya Verma') .kid-open"); pg.wait_for_timeout(300)
     pg.click("text=Delete this form"); pg.wait_for_timeout(400)
     check(pg.locator(".kid:has-text('Aditya Verma')").count() == 0, "Delete moves the child out of the list")
     pg.click("text=Show deleted forms"); pg.wait_for_timeout(300)

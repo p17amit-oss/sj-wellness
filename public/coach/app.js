@@ -217,7 +217,7 @@ function rerender() { if (!DATA) return; const y = window.scrollY; render(); win
 function go(screen) { C.screen = screen; C.view = 'list'; C.from = 'list'; C.openKey = null; C.q = ''; C.limit = PAGE; render(); window.scrollTo(0, 0); }
 function nav() {
   const k = counts();
-  const items = [['children', 'users', 'Children', k.unread], ['follow', 'phone', 'Follow-ups', k.toCall + k.newRefs]];
+  const items = [['children', 'users', 'Students', 0], ['follow', 'phone', 'Follow-ups', k.toCall + k.newRefs]];
   return h('nav', { class: 'nav', 'aria-label': 'Main' }, h('div', { class: 'nav-in' }, items.map(([id, ic, label, n]) =>
     h('button', { type: 'button', class: 'nav-b', 'aria-current': C.screen === id && C.view !== 'detail' ? 'page' : null, onclick: () => go(id) },
       icon(ic), h('span', { text: label }), n ? h('span', { class: 'badge', text: String(n) }) : null))));
